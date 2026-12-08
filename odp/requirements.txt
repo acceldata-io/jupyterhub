@@ -132,7 +132,7 @@ platformdirs==4.3.6
 plotly==5.24.1
 prometheus_client==0.21.0
 prompt_toolkit==3.0.48
-protobuf==6.31.1
+protobuf==6.33.5
 psutil==6.1.0
 psycopg2-binary==2.9.9
 ptyprocess==0.7.0
