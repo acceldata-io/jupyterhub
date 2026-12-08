@@ -100,7 +100,7 @@ matplotlib-inline==0.1.7
 mdurl==0.1.2
 mistune==3.3.4
 ml_dtypes==0.5.4
-msgpack==1.2.1
+msgpack==1.2.3
 namex==0.1.0
 nbclient==0.10.0
 nbconvert==7.17.1
