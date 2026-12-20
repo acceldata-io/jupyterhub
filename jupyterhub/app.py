@@ -27,6 +27,8 @@ from urllib.parse import unquote, urlparse, urlunparse
 
 import tornado.httpserver
 import tornado.options
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from dateutil.parser import parse as parse_date
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader, PrefixLoader
 from jupyter_events.logger import EventLogger
@@ -70,6 +72,7 @@ from .auth import Authenticator, PAMAuthenticator
 from .crypto import CryptKeeper
 
 # For faking stats
+from .handlers.metrics import StandaloneMetricsHandler
 from .handlers.static import CacheControlStaticFilesHandler, LogoHandler
 from .httpclient import JupyterHubHTTPClient
 from .log import CoroutineLogFormatter, log_request
@@ -283,7 +286,8 @@ class DowngradeDB(Application):
     aliases = common_aliases
     classes = []
     version_revisions = {
-        SpecifierSet(">=6.0,<6.2"): "f460b0348206",
+        SpecifierSet(">=6.3,<7"): "7813d158bb88",
+        SpecifierSet(">=6.0,<6.3"): "f460b0348206",
         SpecifierSet(">=5.0,<6.0"): "4621fec11365",
         # don't support downgrade more than one major version
         # SpecifierSet(">=4.0,<5.0"): "0eee8c825d24",
@@ -302,6 +306,7 @@ class DowngradeDB(Application):
         except Exception as e:
             # avoid traceback on invalid version
             self.exit(str(e))
+
         for range, revision in self.version_revisions.items():
             if target_version in range:
                 self.log.info("JupyterHub %s: db revision %s", v, revision)
@@ -1338,9 +1343,103 @@ class JupyterHub(Application):
         'jupyterhub_cookie_secret', help="""File in which to store the cookie secret."""
     ).tag(config=True)
 
+    token_signing_keys = Dict(
+        key_trait=Unicode(),
+        value_trait=Unicode(),
+        help="""
+        PEM-formatted RSA keys for signing OIDC Tokens.
+        
+        Dict keys will be used as key ids (used in JWKs endpoint).
+        
+        If empty, keys will be loaded from `token_signing_keys_dir`.
+        
+        If `token_signing_keys` is empty and `token_signing_keys_dir` does not exist or is empty,
+        a single key will be generated and loaded.
+        """,
+    ).tag(config=True)
+
+    token_signing_keys_dir = Unicode(
+        "jupyterhub_token_keys",
+        help="""Directory in which to store token-signing keys.""",
+    ).tag(config=True)
+
+    token_signing_keys_loaded = Dict(
+        key_trait=Unicode(),
+        value_trait=Instance(rsa.RSAPrivateKey),
+        help="""
+        The loaded version of token_signing_keys.
+        
+        Actual RSAKey objects, not strings, not configurable.
+        """,
+    )
+
+    @default("token_signing_keys_loaded")
+    def _load_token_keys(self):
+        loaded_keys = {}
+        if not self.token_signing_keys:
+            # keys not directly configured, load from keys directory
+            keys_dir = Path(self.token_signing_keys_dir)
+            self.log.info("Loading signing keys: %s", keys_dir / "*.key")
+            if not keys_dir.exists():
+                self.log.info("Creating signing keys dir: %s", keys_dir)
+                keys_dir.mkdir(mode=0o700)
+
+            key_paths = sorted(keys_dir.glob("*.key"))
+            if not key_paths:
+                # no keys yet, generate one
+                key_path = keys_dir / "k1.key"
+                self.log.info("Generating new RSA key %s", key_path)
+                private_key = rsa.generate_private_key(
+                    public_exponent=65537, key_size=2048
+                )
+                pem = private_key.private_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PrivateFormat.PKCS8,
+                    encryption_algorithm=serialization.NoEncryption(),
+                )
+                with key_path.open("wb") as f:
+                    if not _mswindows:  # Windows permissions don't follow POSIX rules
+                        try:
+                            os.fchmod(f.fileno(), 0o600)
+                        except OSError:
+                            self.log.warning(
+                                "Failed to set permissions on %s", key_path
+                            )
+                    f.write(pem)
+                key_paths = sorted(keys_dir.glob("*.key"))
+
+            for key_path in key_paths:
+                key_id = key_path.stem
+                self.log.debug("Loading signing key %s from %s", key_id, key_path)
+                self.token_signing_keys[key_id] = key_path.read_text()
+        else:
+            self.log.info("JupyterHub.token_signing_keys configured directly")
+
+        for key_id, key_text in self.token_signing_keys.items():
+            self.log.debug("Loading signing key %s", key_id)
+            private_key = serialization.load_pem_private_key(
+                key_text.encode(), password=None
+            )
+            loaded_keys[key_id] = private_key
+
+        key_ids = sorted(loaded_keys)
+        if len(loaded_keys) > 1:
+            self.log.info(
+                "Loaded %i signing keys: %s (signing new tokens with %s)",
+                len(loaded_keys),
+                ' '.join(key_ids),
+                key_ids[-1],
+            )
+        else:
+            self.log.info(
+                "Loaded 1 signing key: %s",
+                key_ids[-1],
+            )
+        return loaded_keys
+
     api_tokens = Dict(
         Unicode(),
-        help="""PENDING DEPRECATION: consider using services
+        help="""PENDING DEPRECATION since JupyterHub 0.8: consider using services
 
         Dict of token:username to be loaded into the database.
 
@@ -1361,7 +1460,28 @@ class JupyterHub(Application):
     ).tag(config=True)
 
     authenticate_prometheus = Bool(
-        True, help="Authentication for prometheus metrics"
+        True, help="Protect /api/metrics endpoint with `read:metrics` scope"
+    ).tag(config=True)
+
+    metrics_host = Unicode(
+        "",
+        allow_none=True,
+        help="""
+        Serve metrics on this host, ignored if metrics_port is not set.
+
+        .. versionadded:: 5.6 or 6.3
+        """,
+    ).tag(config=True)
+
+    metrics_port = Integer(
+        None,
+        allow_none=True,
+        help="""
+        Serve metrics on this port (/metrics, authentication not supported).
+        If set, metrics are not served at the default URL.
+        
+        .. versionadded:: 5.6 or 6.3
+        """,
     ).tag(config=True)
 
     @observe('api_tokens')
@@ -1722,6 +1842,7 @@ class JupyterHub(Application):
 
     _log_formatter_cls = CoroutineLogFormatter
     http_server = None
+    metrics_http_server = None
     proxy_process = None
     io_loop = None
 
@@ -3274,12 +3395,23 @@ class JupyterHub(Application):
 
     def init_oauth(self):
         base_url = self.hub.base_url
+        if self.public_url:
+            issuer = url_path_join(self.public_url, "hub")
+        else:
+            # guess from proxy bind url
+            issuer = url_path_join(Server.from_url(self.bind_url).url, "hub")
+            self.log.warning(
+                f"JupyterHub.public_url not specified, using OIDC issuer={issuer}"
+            )
+
         self.oauth_provider = make_provider(
             lambda: self.db,
-            url_prefix=url_path_join(base_url, 'api/oauth2'),
+            url_prefix=base_url,
             login_url=url_path_join(base_url, 'login'),
             token_expires_in=self.oauth_token_expires_in,
             require_pkce=self.oauth_require_pkce,
+            token_signing_keys=self.token_signing_keys_loaded,
+            issuer=issuer,
         )
 
     def cleanup_oauth_clients(self):
@@ -3402,6 +3534,7 @@ class JupyterHub(Application):
             static_url_prefix=url_path_join(self.hub.base_url, 'static/'),
             static_handler_class=CacheControlStaticFilesHandler,
             token_expires_in_max_seconds=self.token_expires_in_max_seconds,
+            token_signing_keys=self.token_signing_keys_loaded,
             subdomain_hook=self.subdomain_hook,
             template_path=self.template_paths,
             template_vars=self.template_vars,
@@ -3423,6 +3556,7 @@ class JupyterHub(Application):
             spawn_throttle_retry_range=self.spawn_throttle_retry_range,
             active_server_limit=self.active_server_limit,
             authenticate_prometheus=self.authenticate_prometheus,
+            metrics_port=self.metrics_port,
             internal_ssl=self.internal_ssl,
             internal_certs_location=self.internal_certs_location,
             internal_authorities=self.internal_ssl_authorities,
@@ -3448,6 +3582,14 @@ class JupyterHub(Application):
         """Instantiate the tornado Application object"""
         self.tornado_application = web.Application(
             self.handlers, **self.tornado_settings
+        )
+
+    def init_metrics_application(self):
+        """
+        Instantiate standalone metrics application object to serve on a dedicated port
+        """
+        self.metrics_application = web.Application(
+            [(r'/metrics', StandaloneMetricsHandler)]
         )
 
     def init_pycurl(self):
@@ -3626,6 +3768,8 @@ class JupyterHub(Application):
         self.init_tornado_settings()
         self.init_handlers()
         self.init_tornado_application()
+        if self.metrics_port:
+            self.init_metrics_application()
 
         self.check_invalid_named_servers()
 
@@ -3997,6 +4141,30 @@ class JupyterHub(Application):
             self.log.error("Failed to bind hub to %s", self.hub.bind_url)
             raise
 
+        # Start metrics server if configured to run on a different port
+        if self.metrics_port:
+            try:
+                self.metrics_http_server = tornado.httpserver.HTTPServer(
+                    self.metrics_application,
+                )
+                self.metrics_http_server.listen(
+                    self.metrics_port, address=self.metrics_host
+                )
+                self.log.info(
+                    "Hub metrics served on http://%s:%d/metrics",
+                    self.metrics_host,
+                    self.metrics_port,
+                )
+            except Exception as e:
+                self.log.error(
+                    f"Failed to serve standalone hub metrics on %s:%d -- {e}",
+                    self.metrics_host,
+                    self.metrics_port,
+                )
+                raise
+        else:
+            self.log.debug("No standalone metrics server.")
+
         # start the service(s)
         for service_name, service in self._service_map.items():
             service_ready = await self.start_service(service_name, service, ssl_context)
@@ -4143,6 +4311,8 @@ class JupyterHub(Application):
             return
         if self.http_server:
             self.http_server.stop()
+        if self.metrics_http_server:
+            self.metrics_http_server.stop()
         if self.metrics_collector:
             self.metrics_collector.stop()
         self.io_loop.add_callback(self.shutdown_cancel_tasks)

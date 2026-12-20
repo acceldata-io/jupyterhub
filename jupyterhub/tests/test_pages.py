@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 from bs4 import BeautifulSoup
+from requests import HTTPError
 from tornado import web
 from tornado.httputil import url_concat
 
@@ -17,7 +18,7 @@ from ..auth import Authenticator
 from ..handlers import BaseHandler
 from ..utils import url_path_join
 from ..utils import url_path_join as ujoin
-from .mocking import FalsyCallableFormSpawner, FormSpawner
+from .mocking import FalsyCallableFormSpawner, FormSpawner, MockHub
 from .test_api import next_event
 from .utils import (
     AsyncSession,
@@ -769,6 +770,51 @@ async def test_login_fail_xsrf_expired(app):
     assert "Try again" in login_error.text
 
 
+_messages = {
+    "plain": "Custom message for: 'plain'!",
+    "plain_escaped": "Custom message <b>escaped!",
+}
+_html_messages = {
+    "html": "<b>Bold</b> message for html!",
+}
+
+
+class CustomRaiser(Authenticator):
+    async def authenticate(self, handler, data):
+        username = data["username"]
+        exception = web.HTTPError(419, _messages.get(username, "Missing message"))
+        if username in _html_messages:
+            exception.jupyterhub_html_message = _html_messages[username]
+        raise exception
+
+
+@pytest.mark.parametrize("username", ["plain", "html", "plain_escaped"])
+async def test_login_fail_custom_message(app, username):
+    with mock.patch.dict(
+        app.tornado_settings, {"authenticator": CustomRaiser(parent=app)}
+    ):
+        with pytest.raises(HTTPError) as exc_info:
+            await app.login_user(username)
+
+    r = exc_info.value.response
+    assert r.status_code == 419
+
+    assert urlparse(r.url).path.endswith("/hub/login")
+    login_page = BeautifulSoup(r.text, 'html.parser')
+    p = login_page.find("p", class_="login_error")
+    assert p is not None
+    match username:
+        case "plain" | "plain_escaped":
+            assert p.get_text().strip() == _messages[username]
+        case "html":
+            assert p.get_text().strip() == "Bold message for html!"
+            b = p.find("b")
+            assert b is not None
+            assert b.get_text().strip() == "Bold"
+        case _:
+            raise ValueError("unexpected username")
+
+
 @pytest.mark.parametrize(
     "form_user, auth_user, form_password",
     [
@@ -1302,6 +1348,37 @@ async def test_server_not_running_api_request(app):
     message = r.json()['message']
     assert ujoin(app.base_url, "hub/spawn/bees") in message
     assert " /user/bees" in message
+
+
+@pytest.mark.parametrize(
+    ('fetch_mode', 'expected_status'),
+    [
+        (None, 302),
+        ('navigate', 302),
+        ('cors', 403),
+        ('same-origin', 403),
+        ('no-cors', 403),
+    ],
+)
+async def test_unauthenticated_stopped_server_request(
+    app: MockHub, fetch_mode: str | None, expected_status: int
+) -> None:
+    path = 'user/bees/api/status'
+    headers = {} if fetch_mode is None else {'Sec-Fetch-Mode': fetch_mode}
+    r = await async_requests.get(
+        public_url(app, path=path), headers=headers, allow_redirects=False
+    )
+    assert r.status_code == 302
+    assert urlparse(r.headers['Location']).path == ujoin(app.hub.base_url, path)
+
+    r = await async_requests.get(
+        public_url(app, path=ujoin('hub', path)), headers=headers, allow_redirects=False
+    )
+    assert r.status_code == expected_status
+    if expected_status == 403:
+        assert 'Location' not in r.headers
+    else:
+        assert urlparse(r.headers['Location']).path == app.tornado_settings['login_url']
 
 
 async def test_server_not_running_api_request_legacy_status(app):
