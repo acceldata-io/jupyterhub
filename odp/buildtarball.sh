@@ -1,27 +1,69 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+write_with_border() {
+  local message
+  local border
+
+  message="$1"
+  border=$(printf "%*s" "${#message}" "" | tr ' ' '=')
+
+  echo "$border"
+  echo "$message"
+  echo "$border"
+}
+
+PYTHON=""
+PYTHON_VER=""
+
+while getopts ":p:h" opt; do
+  case "$opt" in
+  p)
+    PYTHON="$OPTARG"
+    ;;
+  h)
+    echo "You can provide -p (Python version) in the format python3.MINORVERSION. Example: -p python3.11"
+    echo "Otherwise, you must define the PYTHON_VER environment variable"
+    exit 0
+    ;;
+  \?)
+    echo "Invalid option: -$OPTARG" >&2
+    exit 1
+    ;;
+  :)
+    echo "Option -$OPTARG requires an argument" >&2
+    exit 1
+    ;;
+  esac
+
+done
+
 # Get script directory for resolving relative paths
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
+. "$SCRIPT_DIR/helper_funcs.sh"
 # =============================================================================
 # VERSION CONFIGURATION
 # =============================================================================
+# This does seem to be passed by bigtop
+if [ -z "$PYTHON" ] && [ -n "$PYTHON_VER" ]; then
+  PYTHON="$PYTHON_VER"
+fi
+
 # NOTE: JUPYTERHUB_VERSION is used only for tarball naming convention.
-# The actual JupyterHub package version is controlled by requirements.txt.
-JUPYTERHUB_VERSION="5.2.1"
+# Grab the actual version from pyproject.toml (source of truth)
+JUPYTERHUB_VERSION=$(grep -m 1 "^[:space:]*version[:space:]*" "${SCRIPT_DIR}/../pyproject.toml" | cut -d '"' -f2)
 
 # Read ODP version from VERSION file
 VERSION_FILE="${SCRIPT_DIR}/VERSION"
 if [ ! -f "${VERSION_FILE}" ]; then
-    echo "ERROR: VERSION file not found at ${VERSION_FILE}"
-    exit 1
+  echo "ERROR: VERSION file not found at ${VERSION_FILE}" >&2
+  exit 1
 fi
-ODP_VERSION=$(cat "${VERSION_FILE}" | tr -d '[:space:]')
 
+ODP_VERSION=$(tr -d '[:space:]' <"${VERSION_FILE}")
 if [ -z "${ODP_VERSION}" ]; then
-    echo "ERROR: VERSION file is empty"
-    exit 1
+  echo "ERROR: could not read ODP version from ${VERSION_FILE}" >&2
+  exit 1
 fi
 
 # Combined version: upstream.odp (e.g., 5.2.1.3.2.3.5-3)
@@ -38,64 +80,63 @@ echo "  JupyterHub Version: ${JUPYTERHUB_VERSION}"
 echo "  ODP Version: ${ODP_VERSION}"
 echo "  Combined Version: ${COMBINED_VERSION}"
 echo "  Tarball Name: ${TARBALL_NAME}"
-echo ""
+echo
 
 # =============================================================================
 # BUILD PROCESS
 # =============================================================================
-
-# Check if running on unsupported OS
+declare OS_RELEASE
 if [ -f /etc/os-release ]; then
-    . /etc/os-release
-    OS_MAJOR="${VERSION_ID%%.*}"
-    
-    if [ "$ID" = "centos" ] && [ "$OS_MAJOR" = "7" ]; then
-        echo "JupyterHub with Python 3.11 on CentOS 7 is not supported."
-        exit 1
-    fi
+  OS_RELEASE="/etc/os-release"
+elif [ -f "/usr/lib/os-release" ]; then
+  OS_RELEASE="/usr/lib/os-release"
+else
+  echo "Unsupported OS '$(uname -s)'. " >&2
+  echo "Could not find '/etc/os-release'" >&2
+  exit 1
+fi
+# Check if running on unsupported OS
+VERSION_ID="$(grep '^[[:space:]]*VERSION_ID' $OS_RELEASE)"
+OS_MAJOR=""
+
+ID_LIKE="$(grep '^[[:space:]]*ID_LIKE' $OS_RELEASE)"
+
+if [[ "$VERSION_ID" =~ ^[0-9]+ ]]; then
+  OS_MAJOR="${BASH_REMATCH[0]}"
 fi
 
-# Bigtop passes PYTHON_VER (python3.11 / python3.12). EL10 has no python3.11
-# package. python -m venv records the interpreter's absolute path, so a venv
-# built with a /usr/local python3.11 cannot start on a RHEL10 host.
-select_python() {
-    local py="${PYTHON_VER:-python3.11}"
-    local os_id="" os_major=""
-    if [ -f /etc/os-release ]; then
-        os_id="$(. /etc/os-release && printf '%s' "${ID}")"
-        os_major="$(. /etc/os-release && printf '%s' "${VERSION_ID%%.*}")"
+if [[ "$ID_LIKE" == *"rhel"* ]]; then
+
+  case "$OS_MAJOR" in
+  "7")
+    echo "JupyterHub with Python $PYTHON on CentOS 7 is not supported." >&2
+    exit 1
+    ;;
+  "10")
+    if [ "$PYTHON" != "python3.12" ]; then
+      echo "WARNING - Invalid configuration detected" >&2
+      echo "RHEL ${OS_MAJOR} only ships Python 3.12; use python3.12 instead of ${PYTHON}" >&2
+      exit 1
     fi
-    case "${os_id}" in
-        rhel|centos|rocky|almalinux|ol|oraclelinux)
-            if [ "${os_major}" = "10" ] && [ "${py}" != "python3.12" ]; then
-                echo "RHEL ${os_major} ships Python 3.12 only; using python3.12 instead of ${py}"
-                py="python3.12"
-            fi
-            ;;
-    esac
-    PY="${py}"
-    export PYTHON_VER="${PY}"
-    echo "Selected Python: ${PY}"
-}
-select_python
+    ;;
+  esac
+fi
 
 # Install prerequisites
 bash "${SCRIPT_DIR}/install_prerequisites.sh"
 
+#This will look like 311, 312, etc
+PYTHON_VERSION_NUMBERS="$("$PYTHON" -c "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]}', end='')")"
+
 # Install the selected interpreter if it is not already available
-bash "${SCRIPT_DIR}/install_python311.sh"
+bash "${SCRIPT_DIR}/install_python${PYTHON_VERSION_NUMBERS}.sh"
 
 echo "Creating virtual environment..."
-$PY -m venv "${SCRIPT_DIR}/env"
+"$PYTHON" -m venv "${SCRIPT_DIR}/env"
 
 echo "Installing requirements..."
 "${SCRIPT_DIR}/env/bin/python" -m pip install --upgrade pip
 "${SCRIPT_DIR}/env/bin/python" -m pip install --no-cache-dir -r "${SCRIPT_DIR}/requirements.txt"
-
-echo "Installing PyTorch (CPU-only)..."
-"${SCRIPT_DIR}/env/bin/python" -m pip install --no-cache-dir \
-    torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0 \
-    --index-url https://download.pytorch.org/whl/cpu
 
 echo "Detecting site-packages path..."
 site_packages=$("${SCRIPT_DIR}/env/bin/python" -c "import site; print(site.getsitepackages()[0])")
@@ -121,10 +162,10 @@ mkdir -p "${KERNEL_DIR}"
 # Note: --spark_home here is overwritten by custom kernel.json files that remove SPARK_HOME
 echo "Installing Toree kernels (Scala/SQL)..."
 "${SCRIPT_DIR}/env/bin/jupyter" toree install \
-    --sys-prefix \
-    --interpreters=Scala,SQL \
-    --spark_home=/usr/odp/current/spark3-client \
-    --spark_opts="--conf spark.sql.catalogImplementation=hive"
+  --sys-prefix \
+  --interpreters=Scala,SQL \
+  --spark_home=/usr/odp/current/spark3-client \
+  --spark_opts="--conf spark.sql.catalogImplementation=hive"
 
 # Shared helpers for custom launchers (sourced as ../_common.sh from each kernel dir)
 cp "${SCRIPT_DIR}/scripts/kernels/_common.sh" "${KERNEL_DIR}/_common.sh"
@@ -133,47 +174,47 @@ chmod +x "${KERNEL_DIR}/_common.sh"
 # Copy custom kernel specs (pyspark, sparkr, sql) with their launchers
 echo "Installing custom kernel specifications..."
 for kernel in pyspark-odp sparkr-odp sql-odp; do
-    mkdir -p "${KERNEL_DIR}/${kernel}"
-    cp "${SCRIPT_DIR}/scripts/kernels/${kernel}/kernel.json" "${KERNEL_DIR}/${kernel}/kernel.json"
-    cp "${SCRIPT_DIR}/scripts/kernels/${kernel}/launcher.sh" "${KERNEL_DIR}/${kernel}/launcher.sh"
-    chmod +x "${KERNEL_DIR}/${kernel}/launcher.sh"
-    echo "  Installed kernel: ${kernel}"
+  mkdir -p "${KERNEL_DIR}/${kernel}"
+  cp "${SCRIPT_DIR}/scripts/kernels/${kernel}/kernel.json" "${KERNEL_DIR}/${kernel}/kernel.json"
+  cp "${SCRIPT_DIR}/scripts/kernels/${kernel}/launcher.sh" "${KERNEL_DIR}/${kernel}/launcher.sh"
+  chmod +x "${KERNEL_DIR}/${kernel}/launcher.sh"
+  echo -e "\tInstalled kernel: ${kernel}"
 done
 
 # Copy Toree kernel.json overrides (removes hardcoded SPARK_HOME)
 echo "Updating Toree kernel specs..."
 for kernel in apache_toree_scala apache_toree_sql; do
-    cp "${SCRIPT_DIR}/scripts/kernels/${kernel}/kernel.json" "${KERNEL_DIR}/${kernel}/kernel.json"
-    echo "  Updated kernel: ${kernel}"
+  cp "${SCRIPT_DIR}/scripts/kernels/${kernel}/kernel.json" "${KERNEL_DIR}/${kernel}/kernel.json"
+  echo -e "\tUpdated kernel: ${kernel}"
 done
 
 # Verify no SPARK_HOME in kernel specs
 echo "Verifying kernel specs have no hardcoded SPARK_HOME..."
 SPARK_HOME_MATCHES=$(grep -r "SPARK_HOME" "${KERNEL_DIR}"/*/kernel.json 2>/dev/null || true)
 if [ -n "$SPARK_HOME_MATCHES" ]; then
-    echo "WARNING: Found SPARK_HOME in kernel specs (this may cause issues):"
-    echo "$SPARK_HOME_MATCHES"
+  echo "WARNING: Found SPARK_HOME in kernel specs (this may cause issues):"
+  echo "$SPARK_HOME_MATCHES"
 else
-    echo "  Verified: No SPARK_HOME found in kernel specs"
+  echo -e "\tVerified: No SPARK_HOME found in kernel specs"
 fi
 
 # List installed kernels
-echo ""
+echo
 echo "Installed kernel specs:"
 "${SCRIPT_DIR}/env/bin/jupyter" kernelspec list
 
 # =============================================================================
 # BUILD_INFO MANIFEST
 # =============================================================================
-echo ""
+echo
 echo "Generating BUILD_INFO manifest..."
 
 # Detect build OS
 if [ -f /etc/os-release ]; then
-    . /etc/os-release
-    BUILD_OS="${ID}-${VERSION_ID}"
+  . /etc/os-release
+  BUILD_OS="${ID}-${VERSION_ID}"
 else
-    BUILD_OS="unknown"
+  BUILD_OS="unknown"
 fi
 
 # Get Python version
@@ -181,7 +222,7 @@ PYTHON_VERSION=$("${SCRIPT_DIR}/env/bin/python" --version 2>&1 | awk '{print $2}
 
 # Create BUILD_INFO inside the venv (will be included in tarball)
 BUILD_INFO_FILE="${SCRIPT_DIR}/env/BUILD_INFO"
-cat > "${BUILD_INFO_FILE}" <<EOF
+cat >"${BUILD_INFO_FILE}" <<EOF
 JUPYTERHUB_VERSION=${JUPYTERHUB_VERSION}
 ODP_VERSION=${ODP_VERSION}
 ODP_JUPYTERHUB_VERSION=${COMBINED_VERSION}
@@ -192,7 +233,7 @@ EOF
 
 echo "BUILD_INFO contents:"
 cat "${BUILD_INFO_FILE}"
-echo ""
+echo
 
 # =============================================================================
 # PACK TARBALL
@@ -201,18 +242,16 @@ echo ""
 # python3.12 and no unversioned python, so those scripts fail at exec.
 echo "Pointing entry points at ${PY}..."
 while IFS= read -r -d '' script; do
-    if head -n 1 "${script}" | grep -qx '#!/usr/bin/env python'; then
-        sed -i "1s|#!/usr/bin/env python|#!/usr/bin/env ${PY}|" "${script}"
-    fi
+  if head -n 1 "${script}" | grep -qx '#!/usr/bin/env python'; then
+    sed -i "1s|#!/usr/bin/env python|#!/usr/bin/env ${PY}|" "${script}"
+  fi
 done < <(find "${SCRIPT_DIR}/env/bin" -type f -print0)
 
 echo "Packing environment..."
 # venv-pack must run from within the activated environment
-source "${SCRIPT_DIR}/env/bin/activate"
+. "${SCRIPT_DIR}/env/bin/activate"
+
 venv-pack -o "${SCRIPT_DIR}/${TARBALL_NAME}"
 deactivate
 
-echo ""
-echo "=========================================="
-echo "Successfully created ${SCRIPT_DIR}/${TARBALL_NAME}"
-echo "=========================================="
+write_with_border "Successfully created ${SCRIPT_DIR}/${TARBALL_NAME}"
