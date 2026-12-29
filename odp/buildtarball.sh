@@ -40,7 +40,6 @@ done
 
 # Get script directory for resolving relative paths
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$SCRIPT_DIR/helper_funcs.sh"
 # =============================================================================
 # VERSION CONFIGURATION
 # =============================================================================
@@ -76,11 +75,10 @@ COMBINED_VERSION_UNDERSCORE="${COMBINED_VERSION_UNDERSCORE//-/_}"
 TARBALL_NAME="jupyterhub_environment_${COMBINED_VERSION_UNDERSCORE}.tar.gz"
 
 echo "Building JupyterHub environment tarball"
-echo "  JupyterHub Version: ${JUPYTERHUB_VERSION}"
-echo "  ODP Version: ${ODP_VERSION}"
-echo "  Combined Version: ${COMBINED_VERSION}"
-echo "  Tarball Name: ${TARBALL_NAME}"
-echo
+printf "\tJupyterHub Version: %s\n" "${JUPYTERHUB_VERSION}"
+printf "\tODP Version: %s\n" "${ODP_VERSION}"
+printf "\tCombined Version: %s\n" "${COMBINED_VERSION}"
+printf "\tTarball Name: %s\n\n" "${TARBALL_NAME}"
 
 # =============================================================================
 # BUILD PROCESS
@@ -95,6 +93,7 @@ else
   echo "Could not find '/etc/os-release'" >&2
   exit 1
 fi
+
 # Check if running on unsupported OS
 VERSION_ID="$(grep '^[[:space:]]*VERSION_ID' $OS_RELEASE)"
 OS_MAJOR=""
@@ -129,7 +128,7 @@ bash "${SCRIPT_DIR}/install_prerequisites.sh"
 PYTHON_VERSION_NUMBERS="$("$PYTHON" -c "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]}', end='')")"
 
 # Install the selected interpreter if it is not already available
-bash "${SCRIPT_DIR}/install_python${PYTHON_VERSION_NUMBERS}.sh"
+PYTHON_MAJOR_MINOR="$PYTHON_VERSION_NUMBERS" bash "${SCRIPT_DIR}/install_python.sh"
 
 echo "Creating virtual environment..."
 "$PYTHON" -m venv "${SCRIPT_DIR}/env"
@@ -215,6 +214,7 @@ if [ -f /etc/os-release ]; then
   BUILD_OS="${ID}-${VERSION_ID}"
 else
   BUILD_OS="unknown"
+  printf >&2 "Unable to determine build OS\n"
 fi
 
 # Get Python version
@@ -240,6 +240,7 @@ echo
 # =============================================================================
 # Pip writes "#!/usr/bin/env python" for some entry points. EL10 has
 # python3.12 and no unversioned python, so those scripts fail at exec.
+# TODO: Verify the above - when used in a virtual env, that shouldn't matter?
 echo "Pointing entry points at ${PY}..."
 while IFS= read -r -d '' script; do
   if head -n 1 "${script}" | grep -qx '#!/usr/bin/env python'; then
