@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-set -euo pipefile
+set -euo pipefail
 
 PYTHON_MAJOR_MINOR="${PYTHON_MAJOR_MINOR:-3.11}"
 
