@@ -28,7 +28,7 @@ check_python() {
     echo "Found Python $INSTALLED_PY_VERSION"
 
     install_pip
-
+    check_venv
     if "python$PYTHON_MAJOR_MINOR" -m venv --help &>/dev/null; then
       echo "Python $PYTHON_MAJOR_MINOR already installed with working venv module."
       return 0
@@ -51,6 +51,19 @@ install_python_rhel() {
     sudo dnf install -y "python$PYTHON_MAJOR_MINOR" "python${PYTHON_MAJOR_MINOR}-devel" "python${PYTHON_MAJOR_MINOR}-pip"
   fi
   install_pip
+}
+
+check_venv() {
+  if ! "python$PYTHON_MAJOR_MINOR" -m venv --help &>/dev/null; then
+    if grep -siE "debian|ubuntu" <<<"$ID_LIKE"; then
+      install_python_ubuntu
+    elif grep -si "rhel" <<<"$ID_LIKE"; then
+      install_python_rhel
+    else
+      echo >&2 "Unsupported OS $ID"
+      exit 1
+    fi
+  fi
 }
 
 install_python_ubuntu() {
