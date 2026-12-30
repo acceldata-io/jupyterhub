@@ -245,11 +245,10 @@ echo
 # =============================================================================
 # Pip writes "#!/usr/bin/env python" for some entry points. EL10 has
 # python3.12 and no unversioned python, so those scripts fail at exec.
-# TODO: Verify the above - when used in a virtual env, that shouldn't matter?
-echo "Pointing entry points at ${PY}..."
+echo "Pointing entry points at ${PYTHON}..."
 while IFS= read -r -d '' script; do
   if head -n 1 "${script}" | grep -qx '#!/usr/bin/env python'; then
-    sed -i "1s|#!/usr/bin/env python|#!/usr/bin/env ${PY}|" "${script}"
+    sed -i "1s|#!/usr/bin/env python|#!/usr/bin/env ${PYTHON}|" "${script}"
   fi
 done < <(find "${SCRIPT_DIR}/env/bin" -type f -print0)
 
