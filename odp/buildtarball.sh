@@ -132,9 +132,7 @@ fi
 # Install prerequisites
 bash "${SCRIPT_DIR}/install_prerequisites.sh"
 
-#This will look like 311, 312, etc
-PYTHON_VERSION_NUMBERS=$("$PYTHON" -c 'import sys; print(*sys.version_info[:2], sep="", end="")')
-
+PYTHON_VERSION_NUMBERS="$(tr -d '.' <<<"${PYTHON#python}")"
 # Install the selected interpreter if it is not already available
 PYTHON_MAJOR_MINOR="$PYTHON_VERSION_NUMBERS" bash "${SCRIPT_DIR}/install_python.sh"
 
