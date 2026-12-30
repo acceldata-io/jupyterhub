@@ -14,8 +14,8 @@ write_with_border() {
   echo "$border"
 }
 
-PYTHON="{$PYTHON:-}"
-PYTHON_VER="{$PYTHON_VER:-}"
+PYTHON="${PYTHON:-}"
+PYTHON_VER="${PYTHON_VER:-}"
 
 while getopts ":p:h" opt; do
   case "$opt" in
@@ -133,7 +133,7 @@ fi
 bash "${SCRIPT_DIR}/install_prerequisites.sh"
 
 #This will look like 311, 312, etc
-PYTHON_VERSION_NUMBERS="$("$PYTHON" -c "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]}', end='')")"
+PYTHON_VERSION_NUMBERS=$("$PYTHON" -c 'import sys; print(*sys.version_info[:2], sep="", end="")')
 
 # Install the selected interpreter if it is not already available
 PYTHON_MAJOR_MINOR="$PYTHON_VERSION_NUMBERS" bash "${SCRIPT_DIR}/install_python.sh"
