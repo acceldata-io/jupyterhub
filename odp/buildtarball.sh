@@ -58,7 +58,7 @@ set -u
 
 # NOTE: JUPYTERHUB_VERSION is used only for tarball naming convention.
 # Grab the actual version from pyproject.toml (source of truth)
-JUPYTERHUB_VERSION=$(grep -m 1 "^[:space:]*version[:space:]*" "${SCRIPT_DIR}/../pyproject.toml" | cut -d '"' -f2)
+JUPYTERHUB_VERSION=$(grep -m 1 "^[[:space:]]*version[[:space:]]*" "${SCRIPT_DIR}/../pyproject.toml" | cut -d '"' -f2)
 
 # Read ODP version from VERSION file
 VERSION_FILE="${SCRIPT_DIR}/VERSION"
