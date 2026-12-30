@@ -132,9 +132,8 @@ fi
 # Install prerequisites
 bash "${SCRIPT_DIR}/install_prerequisites.sh"
 
-PYTHON_VERSION_NUMBERS="$(tr -d '.' <<<"${PYTHON#python}")"
 # Install the selected interpreter if it is not already available
-PYTHON_MAJOR_MINOR="$PYTHON_VERSION_NUMBERS" bash "${SCRIPT_DIR}/install_python.sh"
+PYTHON_MAJOR_MINOR="${PYTHON#python}" bash "${SCRIPT_DIR}/install_python.sh"
 
 echo "Creating virtual environment..."
 "$PYTHON" -m venv "${SCRIPT_DIR}/env"
