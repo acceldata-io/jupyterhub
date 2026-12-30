@@ -21,25 +21,29 @@ write_with_border "Installing Prerequisites"
 # Detect OS
 if [ -f /etc/os-release ]; then
   . /etc/os-release
-  OS_ID="${ID}"
 else
   echo "ERROR: Unable to detect OS." >&2
   exit 1
 fi
 
-if grep -si "rhel" <<<"$ID_LIKE"; then
-  echo "Detected ${OS_ID} - using yum/dnf..."
+# Normalize into lower case
+ID=${ID,,}
+
+case "${ID}" in
+rhel | rocky | almalinux | centos | fedora)
+  echo "Detected ${ID} - using yum/dnf..."
 
   echo "Installing libcurl-devel..."
-  sudo dnf install -y --nobest libcurl-devel
+  sudo yum install -y --nobest libcurl-devel
 
   # --nobest: the base repos can carry a newer gcc than the matching
   # libgcc/libgomp/libstdc++, which makes dnf fail on an unsatisfiable
   # "best candidate" even though the installed toolchain is adequate.
   echo "Installing build tools..."
-  sudo dnf install -y --nobest gcc gcc-c++ make automake autoconf libtool kernel-devel patch
-elif grep -si "ubuntu" <<<"$ID_LIKE"; then
-  echo "Detected ${OS_ID} - using apt..."
+  sudo yum install -y --nobest gcc gcc-c++ make automake autoconf libtool kernel-devel patch
+  ;;
+ubuntu | debian)
+  echo "Detected ${ID} - using apt..."
 
   echo "Updating package lists..."
   sudo apt update -y
@@ -49,9 +53,11 @@ elif grep -si "ubuntu" <<<"$ID_LIKE"; then
 
   echo "Installing build tools..."
   sudo apt install -y build-essential make automake autoconf libtool patch
-else
-  echo "WARNING: Unknown OS '${OS_ID}' - skipping prerequisites installation." >&2
+  ;;
+*)
+  echo "WARNING: Unknown OS '${ID}' - skipping prerequisites installation." >&2
   echo "You may need to manually install: libcurl-dev, gcc, make, automake, autoconf, libtool, patch" >&2
-fi
+  ;;
+esac
 
 write_with_border "Prerequisites installation complete!"
