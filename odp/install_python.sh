@@ -85,6 +85,10 @@ install_python_ubuntu() {
 
 detect_os
 
+if grep -siE "ubuntu|debian" <<<"$ID_LIKE"; then
+  install_python_ubuntu
+fi
+
 if check_python; then
   echo "Python ${PYTHON_MAJOR_MINOR} already installed and working"
 elif grep -si "rhel" <<<"$ID_LIKE"; then
