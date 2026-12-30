@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+
+set -eo pipefail
 
 write_with_border() {
   local message
@@ -52,6 +53,8 @@ if [ -z "$PYTHON" ]; then
   echo >&2 "\$PYTHON variable not defined. Cannot continue"
   exit 1
 fi
+# Set after handling the above so the script doesn't fail right away
+set -u
 
 # NOTE: JUPYTERHUB_VERSION is used only for tarball naming convention.
 # Grab the actual version from pyproject.toml (source of truth)
