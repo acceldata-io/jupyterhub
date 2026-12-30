@@ -13,8 +13,8 @@ write_with_border() {
   echo "$border"
 }
 
-PYTHON=""
-PYTHON_VER=""
+PYTHON="{$PYTHON:-}"
+PYTHON_VER="{$PYTHON_VER:-}"
 
 while getopts ":p:h" opt; do
   case "$opt" in
