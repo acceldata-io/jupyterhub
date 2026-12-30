@@ -44,13 +44,13 @@ install_python_rhel() {
   echo "Installing Python ${PYTHON_MAJOR_MINOR} on ${ID} ${VERSION_ID}..."
 
   # RHEL 10 dropped versioned AppStream Packages, so you can't necessarily just install python3.11-*, python3.13*, etc
-  if [ "$ID" -ge 10 ]; then
+  if [ "$(cut -d. -f1 <<<"$VERSION_ID")" -ge 10 ]; then
     printf >&2 "Since this is running for RHEL 10 or later, ignoring the selected Python version\n"
     sudo dnf install python3 python3-devel python3-pip
   else
     sudo dnf install -y "python$PYTHON_MAJOR_MINOR" "python${PYTHON_MAJOR_MINOR}-devel" "python${PYTHON_MAJOR_MINOR}-pip"
   fi
-  pip_install
+  install_pip
 }
 
 install_python_ubuntu() {
@@ -66,7 +66,7 @@ install_python_ubuntu() {
   sudo apt install -y "python${PYTHON_MAJOR_MINOR}" "python${PYTHON_MAJOR_MINOR}-venv" "python${PYTHON_MAJOR_MINOR}-dev"
   sudo apt install "python${PYTHON_MAJOR_MINOR}-distutils" || true
 
-  pip_install
+  install_pip
   echo "Finished installing Python${PYTHON_MAJOR_MINOR}"
 }
 
@@ -76,7 +76,7 @@ if check_python; then
   echo "Python ${PYTHON_MAJOR_MINOR} already installed and working"
 elif grep -si "rhel" <<<"$ID_LIKE"; then
   install_python_rhel
-elif grep -si "debian" <<<"$ID_LIKE"; then
+elif grep -siE "debian|ubuntu" <<<"$ID_LIKE"; then
   install_python_ubuntu
 else
   printf >&2 "ERROR: OS %s not supported\n" "$ID"
